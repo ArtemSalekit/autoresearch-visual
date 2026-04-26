@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Follow-up Оптимизация</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+
+    body {
+      background: #0f0f0f;
+      color: #e0e0e0;
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      height: 100vh;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      padding: 16px;
+      gap: 12px;
+    }
+
+    header {
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 4px;
+    }
+
+    header h1 {
+      font-size: 17px;
+      font-weight: 600;
+      color: #fff;
+      letter-spacing: -0.3px;
+    }
+
+    .subtitle {
+      font-size: 12px;
+      color: #555;
+      margin-top: 2px;
+    }
+
+    .best-label {
+      font-size: 13px;
+      font-weight: 500;
+      color: #22c55e;
+    }
+
+    .chart-zone {
+      flex: 0 0 260px;
+      background: #141414;
+      border: 1px solid #1f1f1f;
+      border-radius: 12px;
+      padding: 16px 16px 12px;
+      position: relative;
+    }
+
+    .table-zone {
+      flex: 1;
+      min-height: 0;
+      background: #141414;
+      border: 1px solid #1f1f1f;
+      border-radius: 12px;
+      overflow-y: auto;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12.5px;
+    }
+
+    thead tr {
+      background: #1a1a1a;
+    }
+
+    thead th {
+      padding: 9px 14px;
+      text-align: left;
+      font-weight: 500;
+      color: #444;
+      font-size: 10.5px;
+      text-transform: uppercase;
+      letter-spacing: 0.6px;
+    }
+
+    tbody tr {
+      border-top: 1px solid #1a1a1a;
+    }
+
+    tbody td {
+      padding: 8px 14px;
+      color: #aaa;
+    }
+
+    tbody tr.best {
+      background: rgba(34, 197, 94, 0.06);
+      border-left: 2px solid #22c55e;
+    }
+
+    tbody tr.best td { color: #ddd; }
+
+    .badge {
+      display: inline-block;
+      padding: 2px 7px;
+      border-radius: 4px;
+      font-size: 11.5px;
+      font-weight: 500;
+    }
+
+    .badge-up   { background: rgba(34, 197, 94, 0.12); color: #22c55e; }
+    .badge-down { background: rgba(239, 68, 68, 0.12); color: #ef4444; }
+    .badge-base { background: rgba(156, 163, 175, 0.10); color: #6b7280; }
+
+    .star { color: #22c55e; font-size: 11px; margin-left: 6px; }
+  </style>
+</head>
+<body>
+
+<header>
+  <div>
+    <h1>Оптимизация Follow-up</h1>
+    <div class="subtitle" id="subtitle">Загрузка...</div>
+  </div>
+  <div class="best-label" id="best-label"></div>
+</header>
+
+<div class="chart-zone">
+  <canvas id="chart"></canvas>
+</div>
+
+<div class="table-zone">
+  <table>
+    <thead>
+      <tr>
+        <th style="width:76px">#</th>
+        <th>Гипотеза</th>
+        <th style="width:96px">Метрика</th>
+      </tr>
+    </thead>
+    <tbody id="tbody"></tbody>
+  </table>
+</div>
+
+<script>
+const DEMO = [
+  { iteration: 1, hypothesis: 'Оригинал (baseline)', metric: 3 },
+  { iteration: 2, hypothesis: 'Добавил дедлайн и следующий шаг', metric: 8 },
+  { iteration: 3, hypothesis: 'Переформулировал под боль клиента', metric: 16 },
+  { iteration: 4, hypothesis: 'Убрал лишнее + соцдоказательство', metric: 19 },
+];
+
+function parseCSVLine(line) {
+  const out = []; let buf = '', q = false;
+  for (const ch of line) {
+    if (ch === '"') { q = !q; }
+    else if (ch === ',' && !q) { out.push(buf); buf = ''; }
+    else buf += ch;
+  }
+  out.push(buf);
+  return out.map(s => s.trim());
+}
+
+function parseCSV(text) {
+  const lines = text.trim().split(/\r?\n/).filter(Boolean);
+  if (lines.length < 2) return null;
+  const hdrs = parseCSVLine(lines[0]).map(h => h.toLowerCase());
+  const iI = hdrs.indexOf('iteration'), iH = hdrs.indexOf('hypothesis'), iM = hdrs.indexOf('metric');
+  if (iI < 0 || iH < 0 || iM < 0) return null;
+  const rows = [];
+  for (let i = 1; i < lines.length; i++) {
+    const v = parseCSVLine(lines[i]);
+    const m = parseFloat(v[iM]);
+    if (!isNaN(m)) rows.push({ iteration: parseInt(v[iI]) || i, hypothesis: v[iH], metric: m });
+  }
+  return rows.length ? rows : null;
+}
+
+function render(data) {
+  const baseline = data[0].metric;
+  const bestIdx = data.reduce((bi, d, i) => d.metric > data[bi].metric ? i : bi, 0);
+
+  const ptColors = data.map((d, i) =>
+    i === 0 ? '#6b7280' : d.metric >= data[i - 1].metric ? '#22c55e' : '#ef4444'
+  );
+
+  const ctx = document.getElementById('chart').getContext('2d');
+  new Chart(ctx, {
+    data: {
+      labels: data.map(d => `Итер. ${d.iteration}`),
+      datasets: [
+        {
+          type: 'line',
+          label: 'Конверсия',
+          data: data.map(d => d.metric),
+          borderColor: '#22c55e',
+          backgroundColor: ctx => {
+            const g = ctx.chart.ctx.createLinearGradient(0, 0, 0, ctx.chart.height);
+            g.addColorStop(0, 'rgba(34,197,94,0.15)');
+            g.addColorStop(1, 'rgba(34,197,94,0)');
+            return g;
+          },
+          borderWidth: 2,
+          pointBackgroundColor: ptColors,
+          pointBorderColor: ptColors,
+          pointRadius: 6,
+          pointHoverRadius: 9,
+          tension: 0.35,
+          fill: true,
+          order: 1,
+        },
+        {
+          type: 'line',
+          label: `Baseline ${baseline}%`,
+          data: data.map(() => baseline),
+          borderColor: '#374151',
+          borderDash: [5, 5],
+          borderWidth: 1.5,
+          pointRadius: 0,
+          pointHoverRadius: 0,
+          fill: false,
+          order: 2,
+        }
+      ]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: {
+        legend: {
+          labels: {
+            color: '#4b5563',
+            font: { family: 'Inter, system-ui', size: 11 },
+            usePointStyle: true,
+            pointStyleWidth: 8,
+            boxHeight: 8,
+          }
+        },
+        tooltip: {
+          backgroundColor: '#1c1c1c',
+          borderColor: '#2a2a2a',
+          borderWidth: 1,
+          titleColor: '#e5e7eb',
+          bodyColor: '#9ca3af',
+          padding: 11,
+          callbacks: {
+            title: items => {
+              const i = items[0].dataIndex;
+              return data[i]?.hypothesis || items[0].label;
+            },
+            label: item =>
+              item.datasetIndex === 1
+                ? ` Baseline: ${baseline}%`
+                : ` Конверсия: ${item.raw}%`
+          }
+        }
+      },
+      scales: {
+        x: {
+          ticks: { color: '#4b5563', font: { family: 'Inter, system-ui', size: 11 } },
+          grid: { color: '#191919' },
+          border: { color: '#1f1f1f' },
+        },
+        y: {
+          ticks: {
+            color: '#4b5563',
+            font: { family: 'Inter, system-ui', size: 11 },
+            callback: v => `${v}%`,
+          },
+          grid: { color: '#191919' },
+          border: { color: '#1f1f1f' },
+        }
+      }
+    }
+  });
+
+  document.getElementById('subtitle').textContent =
+    `${data.length} итераций · лучший результат: ${data[bestIdx].metric}%`;
+  document.getElementById('best-label').textContent =
+    `+${Math.round((data[bestIdx].metric / baseline - 1) * 100)}% к baseline`;
+
+  const tbody = document.getElementById('tbody');
+  data.forEach((d, i) => {
+    const tr = document.createElement('tr');
+    if (i === bestIdx) tr.classList.add('best');
+    const cls = i === 0 ? 'badge-base' : d.metric >= data[i - 1].metric ? 'badge-up' : 'badge-down';
+    const arrow = i === 0 ? '' : d.metric >= data[i - 1].metric ? '↑ ' : '↓ ';
+    tr.innerHTML = `
+      <td>#${d.iteration}</td>
+      <td>${d.hypothesis}${i === bestIdx ? '<span class="star">★ лучший</span>' : ''}</td>
+      <td><span class="badge ${cls}">${arrow}${d.metric}%</span></td>`;
+    tbody.appendChild(tr);
+  });
+}
+
+fetch('results.csv')
+  .then(r => { if (!r.ok) throw 0; return r.text(); })
+  .then(t => render(parseCSV(t) || DEMO))
+  .catch(() => render(DEMO));
+</script>
+
+</body>
+</html>
